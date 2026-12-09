@@ -1,0 +1,6 @@
+{
+  "name": "Circle Royale (Unity 6000.7 C# Scripts)",
+  "description": "Fully script-generated 2D top-down Battle Royale for Unity 6000.7 with procedural maps, 15 weapon classes, LOS fog of war, Fortnite-style zone, and fair AI bots.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
