@@ -14,13 +14,16 @@ namespace CircleRoyale
             public float damagePerSecond;
         }
 
+        [Header("Initial Grace Period (No Zone Yet)")]
+        public float initialNoZoneDelay = 30f;
+
         public ZonePhase[] phases = new ZonePhase[]
         {
-            new ZonePhase { waitDuration = 28f, shrinkDuration = 26f, targetRadiusRatio = 0.68f, damagePerSecond = 1.5f },
-            new ZonePhase { waitDuration = 22f, shrinkDuration = 24f, targetRadiusRatio = 0.44f, damagePerSecond = 3.0f },
-            new ZonePhase { waitDuration = 18f, shrinkDuration = 20f, targetRadiusRatio = 0.25f, damagePerSecond = 5.5f },
-            new ZonePhase { waitDuration = 15f, shrinkDuration = 18f, targetRadiusRatio = 0.12f, damagePerSecond = 9.0f },
-            new ZonePhase { waitDuration = 12f, shrinkDuration = 15f, targetRadiusRatio = 0.04f, damagePerSecond = 14.0f },
+            new ZonePhase { waitDuration = 28f, shrinkDuration = 28f, targetRadiusRatio = 0.70f, damagePerSecond = 1.5f },
+            new ZonePhase { waitDuration = 24f, shrinkDuration = 26f, targetRadiusRatio = 0.45f, damagePerSecond = 3.0f },
+            new ZonePhase { waitDuration = 20f, shrinkDuration = 22f, targetRadiusRatio = 0.26f, damagePerSecond = 5.5f },
+            new ZonePhase { waitDuration = 16f, shrinkDuration = 18f, targetRadiusRatio = 0.13f, damagePerSecond = 9.0f },
+            new ZonePhase { waitDuration = 14f, shrinkDuration = 16f, targetRadiusRatio = 0.045f, damagePerSecond = 14.0f },
             new ZonePhase { waitDuration = 10f, shrinkDuration = 14f, targetRadiusRatio = 0.00f, damagePerSecond = 20.0f }
         };
 
@@ -29,10 +32,13 @@ namespace CircleRoyale
         public Vector2 TargetCenter { get; private set; }
         public float TargetRadius { get; private set; }
 
+        public bool IsZoneRevealed { get; private set; }
         public int CurrentPhaseIndex { get; private set; }
         public bool IsShrinking { get; private set; }
         public float PhaseTimer { get; private set; }
-        public float CurrentDamagePerSecond => phases[Mathf.Clamp(CurrentPhaseIndex, 0, phases.Length - 1)].damagePerSecond;
+        public float CurrentDamagePerSecond => IsZoneRevealed
+            ? phases[Mathf.Clamp(CurrentPhaseIndex, 0, phases.Length - 1)].damagePerSecond
+            : 0f;
 
         private Vector2 _shrinkStartCenter;
         private float _shrinkStartRadius;
@@ -47,20 +53,26 @@ namespace CircleRoyale
 
         public void Initialize(float mapHalfSize)
         {
-            _initialRadius = mapHalfSize * 1.18f;
+            _initialRadius = mapHalfSize * 1.32f;
             CurrentCenter = Vector2.zero;
-            CurrentRadius = _initialRadius;
+            CurrentRadius = _initialRadius * 1.5f;
+            TargetCenter = Vector2.zero;
+            TargetRadius = _initialRadius;
+
+            IsZoneRevealed = false;
             CurrentPhaseIndex = 0;
             IsShrinking = false;
+            PhaseTimer = initialNoZoneDelay;
             _active = true;
 
             SetupVisuals();
-            PlanNextPhase();
+            SetVisualsVisible(false);
         }
 
         public void StopZone()
         {
             _active = false;
+            SetVisualsVisible(false);
         }
 
         private void PlanNextPhase()
@@ -84,7 +96,24 @@ namespace CircleRoyale
 
         private void Update()
         {
-            if (!_active || CurrentPhaseIndex >= phases.Length) return;
+            if (!_active) return;
+
+            if (!IsZoneRevealed)
+            {
+                PhaseTimer -= Time.deltaTime;
+                if (PhaseTimer <= 0f)
+                {
+                    IsZoneRevealed = true;
+                    CurrentRadius = _initialRadius;
+                    CurrentPhaseIndex = 0;
+                    PlanNextPhase();
+                    SetVisualsVisible(true);
+                    UpdateVisuals();
+                }
+                return;
+            }
+
+            if (CurrentPhaseIndex >= phases.Length) return;
 
             ZonePhase phase = phases[CurrentPhaseIndex];
             PhaseTimer -= Time.deltaTime;
@@ -119,11 +148,13 @@ namespace CircleRoyale
 
         public bool IsInsideSafeZone(Vector2 position)
         {
+            if (!IsZoneRevealed) return true;
             return Vector2.Distance(position, CurrentCenter) <= CurrentRadius;
         }
 
         public bool IsInsideNextZone(Vector2 position)
         {
+            if (!IsZoneRevealed) return true;
             return Vector2.Distance(position, TargetCenter) <= TargetRadius;
         }
 
@@ -131,8 +162,8 @@ namespace CircleRoyale
         {
             if (_currentRing == null)
             {
-                _currentRing = CreateRing("CurrentStormRing", new Color(0.75f, 0.28f, 0.96f, 0.95f), 0.45f, 40);
-                _nextRing = CreateRing("NextZoneRing", new Color(1f, 1f, 1f, 0.65f), 0.22f, 39);
+                _currentRing = CreateRing("CurrentStormRing", new Color(0.75f, 0.28f, 0.96f, 0.95f), 0.50f, 40);
+                _nextRing = CreateRing("NextZoneRing", new Color(1f, 1f, 1f, 0.65f), 0.24f, 39);
 
                 GameObject stormMeshObj = new GameObject("StormOverlay");
                 stormMeshObj.transform.SetParent(transform);
@@ -140,13 +171,21 @@ namespace CircleRoyale
                 _stormMaskMesh = new Mesh();
                 mf.mesh = _stormMaskMesh;
                 _stormMaskRenderer = stormMeshObj.AddComponent<MeshRenderer>();
-                Shader shader = Shader.Find("Sprites/Default");
+                Shader shader = Shader.Find("Sprites/Default")
+                    ?? Shader.Find("Universal Render Pipeline/2D/Sprite-Unlit-Default")
+                    ?? Shader.Find("UI/Default");
                 Material mat = new Material(shader);
                 mat.color = new Color(0.45f, 0.12f, 0.68f, 0.34f);
                 _stormMaskRenderer.material = mat;
                 _stormMaskRenderer.sortingOrder = 38;
             }
-            UpdateVisuals();
+        }
+
+        private void SetVisualsVisible(bool visible)
+        {
+            if (_currentRing != null) _currentRing.enabled = visible;
+            if (_nextRing != null) _nextRing.enabled = visible;
+            if (_stormMaskRenderer != null) _stormMaskRenderer.enabled = visible;
         }
 
         private LineRenderer CreateRing(string name, Color color, float width, int sortingOrder)
@@ -159,7 +198,10 @@ namespace CircleRoyale
             lr.positionCount = RingSegments;
             lr.startWidth = width;
             lr.endWidth = width;
-            lr.material = new Material(Shader.Find("Sprites/Default"));
+            Shader shader = Shader.Find("Sprites/Default")
+                ?? Shader.Find("Universal Render Pipeline/2D/Sprite-Unlit-Default")
+                ?? Shader.Find("UI/Default");
+            lr.material = new Material(shader);
             lr.startColor = color;
             lr.endColor = color;
             lr.sortingOrder = sortingOrder;
@@ -168,6 +210,7 @@ namespace CircleRoyale
 
         private void UpdateVisuals()
         {
+            if (!IsZoneRevealed) return;
             if (_currentRing != null)
                 DrawCircle(_currentRing, CurrentCenter, CurrentRadius);
             if (_nextRing != null)

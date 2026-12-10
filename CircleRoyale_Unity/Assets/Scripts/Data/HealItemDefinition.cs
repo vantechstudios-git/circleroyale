@@ -14,6 +14,8 @@ namespace CircleRoyale
         public float shieldRestore;
         public float maxHealthCap = 100f;
         public float maxShieldCap = 100f;
+        public float overshieldGrant = 0f;
+        public float overshieldDuration = 0f;
         public float castTime = 2.0f;
         public float moveSpeedMultiplier = 0.55f;
         public int maxStackCount = 5;

@@ -12,7 +12,14 @@ namespace CircleRoyale
 
         private LootChest _nearestChest;
         private PickupItem _nearestPickup;
+        private CharacterEntity _nearestDownedTeammate;
         private float _interactRadius = 2.25f;
+        private float _shakeIntensity;
+
+        public void AddCameraShake(float amount)
+        {
+            _shakeIntensity = Mathf.Min(0.55f, _shakeIntensity + amount);
+        }
 
         private void Awake()
         {
@@ -34,7 +41,19 @@ namespace CircleRoyale
                 IsInventoryOpen = false;
             }
 
+            UpdateAimAndInput();
+        }
+
+        private void LateUpdate()
+        {
+            if (_entity == null || !_entity.IsAlive) return;
+            if (GameManager.Instance == null || GameManager.Instance.State != GameState.Playing) return;
+
             UpdateCameraFollow();
+        }
+
+        private void UpdateAimAndInput()
+        {
             ScanInteractables();
 
             // Movement always works (like Fortnite/2D BRs), aiming & shooting pause while inventory modal is open
@@ -87,14 +106,79 @@ namespace CircleRoyale
             if (_cam == null) _cam = Camera.main;
             if (_cam == null) return;
             Vector3 target = new Vector3(transform.position.x, transform.position.y, -15f);
-            _cam.transform.position = Vector3.Lerp(_cam.transform.position, target, Time.deltaTime * 12f);
+            float smoothFactor = 1f - Mathf.Exp(-16f * Time.deltaTime);
+            Vector3 smoothed = Vector3.Lerp(_cam.transform.position, target, smoothFactor);
+
+            if (_shakeIntensity > 0.002f)
+            {
+                Vector2 offset = Random.insideUnitCircle * _shakeIntensity;
+                smoothed.x += offset.x;
+                smoothed.y += offset.y;
+                _shakeIntensity = Mathf.Lerp(_shakeIntensity, 0f, Time.deltaTime * 14f);
+            }
+            else
+            {
+                _shakeIntensity = 0f;
+            }
+            _cam.transform.position = smoothed;
+
+            float targetOrtho = 11.5f;
+            float targetVision = 18.5f;
+            var slot = _entity.Inventory.ActiveSlot;
+            if (slot.itemType == SlotItemType.Weapon)
+            {
+                var def = WeaponDatabase.Instance.GetWeapon(slot.itemId);
+                if (def != null)
+                {
+                    if (def.category == WeaponCategory.SniperRifle)
+                    {
+                        targetOrtho = 15.8f;
+                        targetVision = 26.0f;
+                    }
+                    else if (def.category == WeaponCategory.DMR || def.category == WeaponCategory.SingleShotRifle)
+                    {
+                        targetOrtho = 13.5f;
+                        targetVision = 22.0f;
+                    }
+                }
+            }
+
+            _cam.orthographicSize = Mathf.Lerp(_cam.orthographicSize, targetOrtho, Time.deltaTime * 5f);
+            GameManager.Instance?.FogOfWar?.SetTargetVisionRadius(targetVision);
         }
 
         private void ScanInteractables()
         {
             _nearestChest = null;
             _nearestPickup = null;
+            _nearestDownedTeammate = null;
             CurrentInteractPrompt = null;
+
+            if (!_entity.IsDowned && GameManager.Instance != null)
+            {
+                var all = GameManager.Instance.AllCombatants;
+                float bestTeammateDist = 2.4f;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var c = all[i];
+                    if (c == null || c == _entity || !c.IsAlive || !c.IsDowned || !_entity.IsSameTeam(c)) continue;
+                    float d = Vector2.Distance(transform.position, c.transform.position);
+                    if (d < bestTeammateDist)
+                    {
+                        bestTeammateDist = d;
+                        _nearestDownedTeammate = c;
+                    }
+                }
+                if (_nearestDownedTeammate != null)
+                {
+                    CurrentInteractPrompt = $"[E halten] {_nearestDownedTeammate.PlayerName} wiederbeleben ({Mathf.RoundToInt(_nearestDownedTeammate.ReviveProgress * 100f)}%)";
+                    if (Input.GetKey(KeyCode.E))
+                    {
+                        _nearestDownedTeammate.AddReviveProgress(Time.deltaTime / 3.5f);
+                    }
+                    return;
+                }
+            }
 
             float bestDist = _interactRadius;
             Collider2D[] cols = Physics2D.OverlapCircleAll(transform.position, _interactRadius);

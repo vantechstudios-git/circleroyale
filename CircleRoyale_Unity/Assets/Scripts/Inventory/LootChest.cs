@@ -18,13 +18,22 @@ namespace CircleRoyale
             var col = gameObject.AddComponent<BoxCollider2D>();
             col.size = new Vector2(1.1f, 0.9f);
 
+            GameObject shadow = new GameObject("ChestShadow");
+            shadow.transform.SetParent(transform);
+            shadow.transform.localPosition = new Vector3(0.08f, -0.10f, 0f);
+            shadow.transform.localScale = new Vector3(1.35f, 1.05f, 1f);
+            var shSr = shadow.AddComponent<SpriteRenderer>();
+            shSr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+            shSr.color = new Color(0f, 0f, 0f, 0.42f);
+            shSr.sortingOrder = -2;
+
             GameObject glow = new GameObject("ChestGlow");
             glow.transform.SetParent(transform);
             glow.transform.localPosition = Vector3.zero;
-            glow.transform.localScale = new Vector3(1.8f, 1.8f, 1f);
+            glow.transform.localScale = new Vector3(2.1f, 2.1f, 1f);
             _glowSr = glow.AddComponent<SpriteRenderer>();
             _glowSr.sprite = ProceduralAssetFactory.SoftGlowSprite;
-            _glowSr.color = new Color(1f, 0.82f, 0.25f, 0.45f);
+            _glowSr.color = new Color(1f, 0.84f, 0.28f, 0.55f);
             _glowSr.sortingOrder = -1;
         }
 
@@ -43,8 +52,8 @@ namespace CircleRoyale
 
             Vector2 origin = transform.position;
 
-            // 1. Guaranteed Weapon
-            var weapon = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: true);
+            // 1. Guaranteed Weapon (no melee weapons from chests!)
+            var weapon = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: true, allowMelee: false);
             var rarity = WeaponDatabase.RollRarity(isChest: true);
             int magOrStack = weapon.maxStackCount > 1 ? Random.Range(1, weapon.maxStackCount + 1) : weapon.magazineSize;
             PickupItem.SpawnWeapon(origin + ScatterOffset(0), weapon, rarity, magOrStack);
@@ -58,18 +67,25 @@ namespace CircleRoyale
 
             // 3. Guaranteed Heal/Shield
             var heal = WeaponDatabase.Instance.GetRandomHeal();
-            int healCnt = heal.healType == HealType.Bandage ? 4 : (heal.healType == HealType.MiniShield ? 2 : 1);
+            int healCnt = heal.healType switch
+            {
+                HealType.Bandage => 4,
+                HealType.MiniShield => 2,
+                HealType.ChugSplash => 2,
+                HealType.MedMist => 2,
+                _ => 1
+            };
             PickupItem.SpawnHeal(origin + ScatterOffset(2), heal, healCnt);
 
             // 4. Optional Bonus Throwable / Shield (40%)
             if (Random.value < 0.40f)
             {
-                var bonusPool = new[] { "nade_frag", "nade_smoke", "nade_shock", "place_riotshield", "place_barricade" };
+                var bonusPool = new[] { "nade_frag", "nade_smoke", "nade_shock", "nade_molotov", "nade_cluster", "place_riotshield", "place_barricade", "place_tesla" };
                 string bonusId = bonusPool[Random.Range(0, bonusPool.Length)];
                 var bonusDef = WeaponDatabase.Instance.GetWeapon(bonusId);
                 if (bonusDef != null)
                 {
-                    PickupItem.SpawnWeapon(origin + ScatterOffset(3), bonusDef, ItemRarity.Rare, Random.Range(1, bonusDef.maxStackCount + 1));
+                    PickupItem.SpawnWeapon(origin + ScatterOffset(3), bonusDef, WeaponDatabase.RollRarity(isChest: true), Random.Range(1, bonusDef.maxStackCount + 1));
                 }
             }
         }

@@ -25,7 +25,10 @@ namespace CircleRoyale
         public float burstInterval = 0.06f;
         public float spinUpTime = 0f;           // Used by Minigun
 
-        [Header("Explosive / Special")]
+        [Header("Explosive / Creative Special")]
+        public WeaponSpecialEffect specialEffect = WeaponSpecialEffect.None;
+        public float specialPower = 1f;         // Burn DPS, bounce count, slow ratio, lifesteal %, etc.
+        public int pierceCount = 0;             // >0 for railguns / lasers
         public float explosionRadius = 0f;
         public float selfDamageFactor = 0.5f;
         public float knockbackForce = 1.5f;
@@ -46,6 +49,7 @@ namespace CircleRoyale
 
         [Header("Visuals")]
         public Color bodyColor = new Color(0.25f, 0.27f, 0.30f);
+        public Color accentColor = Color.clear; // Optional creative tracer/energy accent
         public float barrelLength = 0.65f;
         public float barrelWidth = 0.14f;
     }

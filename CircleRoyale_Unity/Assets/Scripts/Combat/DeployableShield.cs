@@ -8,11 +8,16 @@ namespace CircleRoyale
         public float currentHealth = 260f;
         private SpriteRenderer _sr;
         private Color _baseColor;
+        private CharacterEntity _owner;
+        private bool _isTesla;
+        private float _teslaTimer;
 
-        public void Initialize(float hp, float width, Color tint)
+        public void Initialize(float hp, float width, Color tint, CharacterEntity owner = null, bool isTesla = false)
         {
             maxHealth = hp;
             currentHealth = hp;
+            _owner = owner;
+            _isTesla = isTesla;
             gameObject.tag = "Obstacle";
 
             _sr = gameObject.AddComponent<SpriteRenderer>();
@@ -24,6 +29,27 @@ namespace CircleRoyale
             transform.localScale = new Vector3(width, 1.8f, 1f);
             var col = gameObject.AddComponent<BoxCollider2D>();
             col.size = new Vector2(1.0f, 0.25f);
+        }
+
+        private void Update()
+        {
+            if (!_isTesla) return;
+            _teslaTimer -= Time.deltaTime;
+            if (_teslaTimer > 0f) return;
+            _teslaTimer = 0.85f;
+
+            Collider2D[] hits = Physics2D.OverlapCircleAll(transform.position, 4.2f);
+            for (int i = 0; i < hits.Length; i++)
+            {
+                var ce = hits[i].GetComponent<CharacterEntity>();
+                if (ce == null || !ce.IsAlive || ce == _owner) continue;
+
+                ce.TakeDamage(10f, _owner, ((Vector2)ce.transform.position - (Vector2)transform.position).normalized * 1.4f, isStormDamage: false);
+                ce.ApplyFrostSlow(0.25f, 0.7f);
+                Projectile.SpawnLightningArc(transform.position, ce.transform.position, new Color(0.45f, 0.90f, 1f));
+                SoundLibrary.PlaySpatial("shoot_tesla", transform.position, 20f, 0.35f, 0.08f);
+                break;
+            }
         }
 
         public void TakeDamage(float dmg)

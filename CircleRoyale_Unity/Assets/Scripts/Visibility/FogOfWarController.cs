@@ -4,42 +4,113 @@ using UnityEngine;
 namespace CircleRoyale
 {
     /// <summary>
-    /// 2D Raycast Line-of-Sight Fog of War.
-    /// Shadows areas behind walls, obstacles, and smoke clouds, and hides out-of-LOS enemies.
+    /// Bug-hardened 2D Raycast Line-of-Sight Fog of War.
+    /// Finds exact closest Wall/Obstacle/Smoke hits (never trusts unsorted RaycastAll order),
+    /// reuses mesh/buffers with zero per-frame GC allocation, and resets cleanly across matches.
     /// </summary>
+    [DefaultExecutionOrder(50)]
     public class FogOfWarController : MonoBehaviour
     {
-        public float visionRadius = 25f;
-        public int rayCount = 240;
+        public float visionRadius = 18.5f;
+        private float _targetVisionRadius = 18.5f;
+        public int rayCount = 220;
         public Color fogColor = new Color(0.04f, 0.05f, 0.08f, 0.78f);
 
         private Transform _viewer;
+        private GameObject _fogMeshGo;
         private Mesh _fogMesh;
         private MeshRenderer _fogRenderer;
+
+        private Vector3[] _verts;
+        private int[] _tris;
+        private Vector2[] _rayDirs;
+        private readonly RaycastHit2D[] _hitBuffer = new RaycastHit2D[32];
+        private ContactFilter2D _losFilter;
+
+        public void SetTargetVisionRadius(float radius)
+        {
+            _targetVisionRadius = Mathf.Max(6f, radius);
+        }
+
+        public void SetFogActive(bool active)
+        {
+            if (_fogMeshGo != null)
+                _fogMeshGo.SetActive(active);
+        }
 
         public void Initialize(Transform viewer)
         {
             _viewer = viewer;
+            visionRadius = 18.5f;
+            _targetVisionRadius = 18.5f;
 
-            GameObject meshGo = new GameObject("FogOfWarMesh");
-            meshGo.transform.SetParent(transform);
-            meshGo.transform.position = Vector3.zero;
-            var mf = meshGo.AddComponent<MeshFilter>();
-            _fogMesh = new Mesh();
-            _fogMesh.MarkDynamic();
-            mf.mesh = _fogMesh;
+            _losFilter = new ContactFilter2D();
+            _losFilter.NoFilter();
+            _losFilter.useTriggers = true; // Needed so SmokeCloud trigger colliders block LOS
 
-            _fogRenderer = meshGo.AddComponent<MeshRenderer>();
-            Material mat = new Material(Shader.Find("Sprites/Default"));
-            mat.color = fogColor;
-            _fogRenderer.material = mat;
-            _fogRenderer.sortingOrder = 35;
+            if (_fogMeshGo == null)
+            {
+                _fogMeshGo = new GameObject("FogOfWarMesh");
+                _fogMeshGo.transform.SetParent(transform);
+                _fogMeshGo.transform.position = Vector3.zero;
+
+                var mf = _fogMeshGo.AddComponent<MeshFilter>();
+                _fogMesh = new Mesh();
+                _fogMesh.MarkDynamic();
+                mf.mesh = _fogMesh;
+
+                _fogRenderer = _fogMeshGo.AddComponent<MeshRenderer>();
+                Shader shader = Shader.Find("Sprites/Default")
+                    ?? Shader.Find("Universal Render Pipeline/2D/Sprite-Unlit-Default")
+                    ?? Shader.Find("UI/Default");
+                Material mat = new Material(shader);
+                mat.color = fogColor;
+                _fogRenderer.material = mat;
+                _fogRenderer.sortingOrder = 35;
+            }
+            else
+            {
+                _fogMesh.Clear();
+            }
+
+            if (_verts == null || _verts.Length != rayCount * 2)
+            {
+                _verts = new Vector3[rayCount * 2];
+                _tris = new int[rayCount * 6];
+                _rayDirs = new Vector2[rayCount];
+                for (int i = 0; i < rayCount; i++)
+                {
+                    float angle = (i / (float)rayCount) * Mathf.PI * 2f;
+                    _rayDirs[i] = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+
+                    int next = (i + 1) % rayCount;
+                    int t = i * 6;
+                    _tris[t] = i * 2;
+                    _tris[t + 1] = i * 2 + 1;
+                    _tris[t + 2] = next * 2 + 1;
+
+                    _tris[t + 3] = i * 2;
+                    _tris[t + 4] = next * 2 + 1;
+                    _tris[t + 5] = next * 2;
+                }
+                _fogMesh.vertices = _verts;
+                _fogMesh.triangles = _tris;
+            }
+            else if (_fogMesh.vertexCount != _verts.Length)
+            {
+                _fogMesh.vertices = _verts;
+                _fogMesh.triangles = _tris;
+            }
+
+            _fogMeshGo.SetActive(true);
         }
 
         private void LateUpdate()
         {
+            if (_fogMesh == null || _fogMeshGo == null || !_fogMeshGo.activeSelf) return;
             if (_viewer == null || !_viewer.gameObject.activeInHierarchy) return;
 
+            visionRadius = Mathf.Lerp(visionRadius, _targetVisionRadius, Time.deltaTime * 6f);
             UpdateFogMesh();
             UpdateEnemyVisibility();
         }
@@ -47,47 +118,35 @@ namespace CircleRoyale
         private void UpdateFogMesh()
         {
             Vector2 origin = _viewer.position;
-            float outerRadius = visionRadius * 2.5f;
-
-            Vector3[] verts = new Vector3[rayCount * 2];
-            int[] tris = new int[rayCount * 6];
+            float outerRadius = Mathf.Max(visionRadius * 2.8f, 65f);
 
             for (int i = 0; i < rayCount; i++)
             {
-                float angle = (i / (float)rayCount) * Mathf.PI * 2f;
-                Vector2 dir = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                Vector2 dir = _rayDirs[i];
 
-                float dist = visionRadius;
-                RaycastHit2D[] hits = Physics2D.RaycastAll(origin, dir, visionRadius);
-                foreach (var h in hits)
+                float closestDist = visionRadius;
+                int hitCount = Physics2D.Raycast(origin, dir, _losFilter, _hitBuffer, visionRadius);
+                for (int h = 0; h < hitCount; h++)
                 {
-                    if (h.collider == null) continue;
-                    if (h.collider.gameObject == _viewer.gameObject) continue;
-                    if (h.collider.CompareTag("Wall") || h.collider.CompareTag("Obstacle"))
+                    var hit = _hitBuffer[h];
+                    var col = hit.collider;
+                    if (col == null) continue;
+                    if (col.gameObject == _viewer.gameObject) continue;
+                    if (col.gameObject.layer == GameLayers.RockLayer) continue;
+                    if (col.CompareTag("Wall") || col.CompareTag("Obstacle"))
                     {
-                        dist = Mathf.Min(dist, h.distance + 0.15f);
-                        break;
+                        float d = hit.distance + 0.14f;
+                        if (d < closestDist)
+                            closestDist = d;
                     }
                 }
 
-                verts[i * 2] = origin + dir * dist;
-                verts[i * 2 + 1] = origin + dir * outerRadius;
-
-                int next = (i + 1) % rayCount;
-                int t = i * 6;
-                tris[t] = i * 2;
-                tris[t + 1] = i * 2 + 1;
-                tris[t + 2] = next * 2 + 1;
-
-                tris[t + 3] = i * 2;
-                tris[t + 4] = next * 2 + 1;
-                tris[t + 5] = next * 2;
+                _verts[i * 2] = origin + dir * closestDist;
+                _verts[i * 2 + 1] = origin + dir * outerRadius;
             }
 
-            _fogMesh.Clear();
-            _fogMesh.vertices = verts;
-            _fogMesh.triangles = tris;
-            _fogMesh.RecalculateBounds();
+            _fogMesh.vertices = _verts;
+            _fogMesh.bounds = new Bounds(origin, new Vector3(outerRadius * 2.2f, outerRadius * 2.2f, 10f));
         }
 
         private void UpdateEnemyVisibility()
@@ -95,33 +154,57 @@ namespace CircleRoyale
             var gm = GameManager.Instance;
             if (gm == null) return;
             Vector2 origin = _viewer.position;
+            float maxRange = visionRadius + 0.35f;
+            float maxRangeSq = maxRange * maxRange;
 
             List<CharacterEntity> all = gm.AllCombatants;
             for (int i = 0; i < all.Count; i++)
             {
                 var c = all[i];
                 if (c == null || !c.IsAlive || c.IsHumanPlayer) continue;
+                if (gm.LocalPlayer != null && gm.LocalPlayer.IsSameTeam(c))
+                {
+                    c.SetVisibleInFog(true);
+                    continue;
+                }
 
                 Vector2 toEnemy = (Vector2)c.transform.position - origin;
-                float dist = toEnemy.magnitude;
-                bool visible = dist <= visionRadius;
+                float distSq = toEnemy.sqrMagnitude;
+                bool visible = distSq <= maxRangeSq;
 
-                if (visible && dist > 0.3f)
+                if (visible && distSq > 0.1225f)
                 {
-                    RaycastHit2D[] hits = Physics2D.RaycastAll(origin, toEnemy / dist, dist);
-                    foreach (var h in hits)
+                    float dist = Mathf.Sqrt(distSq);
+                    Vector2 dir = toEnemy / dist;
+                    float checkDist = Mathf.Max(0.05f, dist - 0.28f);
+                    if (IsSegmentBlocked(origin, dir, checkDist, c.gameObject))
                     {
-                        if (h.collider == null) continue;
-                        if (h.collider.CompareTag("Wall") || h.collider.CompareTag("Obstacle"))
-                        {
+                        // Small perpendicular peek check so enemies half-peeking a doorway don't pop invisibly
+                        Vector2 perp = new Vector2(-dir.y, dir.x) * 0.28f;
+                        bool leftBlocked = IsSegmentBlocked(origin, ((Vector2)c.transform.position + perp - origin).normalized, checkDist, c.gameObject);
+                        bool rightBlocked = IsSegmentBlocked(origin, ((Vector2)c.transform.position - perp - origin).normalized, checkDist, c.gameObject);
+                        if (leftBlocked && rightBlocked)
                             visible = false;
-                            break;
-                        }
                     }
                 }
 
                 c.SetVisibleInFog(visible);
             }
+        }
+
+        private bool IsSegmentBlocked(Vector2 origin, Vector2 dir, float dist, GameObject targetObj)
+        {
+            int hitCount = Physics2D.Raycast(origin, dir, _losFilter, _hitBuffer, dist);
+            for (int h = 0; h < hitCount; h++)
+            {
+                var col = _hitBuffer[h].collider;
+                if (col == null) continue;
+                if (col.gameObject == _viewer.gameObject || col.gameObject == targetObj) continue;
+                if (col.gameObject.layer == GameLayers.RockLayer) continue;
+                if (col.CompareTag("Wall") || col.CompareTag("Obstacle"))
+                    return true;
+            }
+            return false;
         }
     }
 }

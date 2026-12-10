@@ -252,7 +252,14 @@ namespace CircleRoyale
         {
             for (int i = 0; i < SlotCount; i++)
             {
-                if (!slots[i].IsEmpty) DropSlot(i, worldPos);
+                if (slots[i].IsEmpty) continue;
+                // Nobody drops their default starter knife on death
+                if (slots[i].itemType == SlotItemType.Weapon && slots[i].itemId == "melee_knife")
+                {
+                    slots[i].Clear();
+                    continue;
+                }
+                DropSlot(i, worldPos);
             }
             foreach (var kvp in ammoReserve)
             {
